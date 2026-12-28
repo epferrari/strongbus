@@ -137,6 +137,10 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     if(!edge) {
       return;
     }
+    const ancestors = edge.incognito ? [] : this.lifecycleAncestors();
+    for(const ancestor of ancestors) {
+      ancestor.lifecycle.expectDownstreamRemoval();
+    }
     if(!edge.incognito) {
       this.lifecycle.onDownstreamDetached(this.buildSnapshot(downstream));
     }
@@ -144,7 +148,29 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     downstream.onDisconnectedAsDownstreamNode(this);
     this.resolveWarnedPathsTo(downstream);
     this.invalidateListenerCachesUpstream();
+    // the removals forwarded above still saw this edge, so no ancestor could find itself empty
+    for(const ancestor of ancestors) {
+      ancestor.lifecycle.idleIfAbandoned();
+    }
     this.logger.onDownstreamPipeRemoved(this.graph.downstreams.size);
+  }
+
+  /**
+   * Every node that receives this node's listener lifecycle, directly or transitively.
+   */
+  private lifecycleAncestors(): BusGraphNode<TEventMap>[] {
+    const ancestors = new Set<BusGraphNode<TEventMap>>();
+    const pending: BusGraphNode<TEventMap>[] = [this];
+    while(pending.length) {
+      const node = pending.pop();
+      for(const upstream of node.graph.upstreams) {
+        if(!ancestors.has(upstream) && !upstream.graph.downstreams.get(node)?.incognito) {
+          ancestors.add(upstream);
+          pending.push(upstream);
+        }
+      }
+    }
+    return [...ancestors];
   }
 
   /**

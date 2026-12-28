@@ -54,6 +54,7 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
   private readonly logger: StrongbusLogger<TEventMap>;
 
   private _active = false;
+  private willIdleEmitted: boolean = false;
 
   constructor(params: {
     host: LifecycleHost<TEventMap>;
@@ -71,6 +72,27 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
 
   public get active(): boolean {
     return this._active;
+  }
+
+  public expectDownstreamRemoval(): void {
+    this.willIdleEmitted = false;
+  }
+
+  /**
+   * Go idle if a removed edge further downstream took the last listeners with it.
+   */
+  public idleIfAbandoned(): void {
+    if(!this._active || this.host.hasListeners()) {
+      return;
+    }
+    if(!this.willIdleEmitted) {
+      this.emitLifecycleEvent(Lifecycle.willIdle, null);
+    }
+    // a willIdle handler may have subscribed again
+    if(this._active && !this.host.hasListeners()) {
+      this._active = false;
+      this.emitLifecycleEvent(Lifecycle.idle, null);
+    }
   }
 
   public hook: MonitoringHook<TEventMap> = ((
@@ -238,6 +260,9 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
   }
 
   private emitLifecycleEvent<L extends Lifecycle>(event: L, payload: Lifecycle.EventMap<TEventMap>[L]): void {
+    if(event === Lifecycle.willIdle) {
+      this.willIdleEmitted = true;
+    }
     const entry = this.handlers.get(event);
     if(typeof entry === 'function') {
       this.invokeLifecycleHandler(entry, event, payload);

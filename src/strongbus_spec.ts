@@ -2321,6 +2321,110 @@ describe('Strongbus.Bus', () => {
       });
     });
 
+    describe('given a bus two pipes upstream of the listeners', () => {
+      let source: Strongbus.Bus<TestEventMap>;
+      let middle: Strongbus.Bus<TestEventMap>;
+      let sink: Strongbus.Bus<TestEventMap>;
+      let lifecycle: string[];
+
+      beforeEach(() => {
+        source = new Strongbus.Bus<TestEventMap>();
+        middle = new Strongbus.Bus<TestEventMap>();
+        sink = new Strongbus.Bus<TestEventMap>();
+        source.pipe(middle).pipe(sink);
+        lifecycle = [];
+        for(const hook of ['active', 'willIdle', 'idle'] as const) {
+          source.hook(hook, () => lifecycle.push(hook));
+        }
+      });
+
+      for(const listenerCount of [1, 2]) {
+        describe(`and given ${listenerCount} listener(s)`, () => {
+          beforeEach(() => {
+            for(let i = 0; i < listenerCount; i++) {
+              sink.on('foo', () => i);
+            }
+            lifecycle.length = 0;
+          });
+
+          describe('and given the middle bus has unpiped', () => {
+            beforeEach(() => middle.unpipe(sink));
+
+            it('idles the source once', () => {
+              expect(lifecycle).toEqual(['willIdle', 'idle']);
+              expect(source.active).toBeFalse();
+            });
+
+            it('activates the source again on the next listener', () => {
+              middle.pipe(sink);
+
+              expect(lifecycle).toEqual(['willIdle', 'idle', 'active']);
+            });
+          });
+
+          describe('and given the middle bus has removed its downstream pipes', () => {
+            beforeEach(() => middle.clear({scope: Strongbus.ListenerScope.DOWNSTREAM}));
+
+            it('idles the source once', () => {
+              expect(lifecycle).toEqual(['willIdle', 'idle']);
+            });
+          });
+        });
+      }
+
+      describe('and given the middle bus unpipes while the last listener is being removed', () => {
+        beforeEach(() => {
+          sink.hook('willIdle', () => middle.unpipe(sink));
+          const subscription = sink.on('foo', () => undefined);
+          lifecycle.length = 0;
+          subscription();
+        });
+
+        it('idles the source once', () => {
+          expect(lifecycle).toEqual(['willIdle', 'idle']);
+        });
+      });
+
+      describe('and given the source has its own listener', () => {
+        beforeEach(() => {
+          source.on('foo', () => undefined);
+          sink.on('foo', () => undefined);
+          lifecycle.length = 0;
+          middle.unpipe(sink);
+        });
+
+        it('keeps the source active', () => {
+          expect(lifecycle).toEqual([]);
+          expect(source.active).toBeTrue();
+        });
+      });
+
+      describe('and given a second path reaches the listener', () => {
+        let other: Strongbus.Bus<TestEventMap>;
+
+        beforeEach(() => {
+          other = new Strongbus.Bus<TestEventMap>();
+          source.pipe(other).pipe(sink);
+          sink.on('foo', () => undefined);
+          lifecycle.length = 0;
+          middle.unpipe(sink);
+        });
+
+        it('keeps the source active', () => {
+          expect(source.active).toBeTrue();
+        });
+
+        it('idles the source when that path is removed too', () => {
+          lifecycle.length = 0;
+          other.unpipe(sink);
+
+          expect(source.active).toBeFalse();
+          expect(lifecycle).toContain('idle');
+          expect(lifecycle).toContain('willIdle');
+        });
+      });
+    });
+
     describe('#unpipe', () => {
       describe('unpiping another bus', () => {
         beforeEach(() => {
