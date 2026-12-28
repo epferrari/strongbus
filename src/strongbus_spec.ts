@@ -2383,6 +2383,13 @@ describe('Strongbus.Bus', () => {
         it('idles the source once', () => {
           expect(lifecycle).toEqual(['willIdle', 'idle']);
         });
+
+        it('activates the source again on the next listener', () => {
+          middle.pipe(sink);
+          sink.on('foo', () => undefined);
+
+          expect(lifecycle).toEqual(['willIdle', 'idle', 'active']);
+        });
       });
 
       describe('and given the source has its own listener', () => {
