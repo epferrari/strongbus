@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Removing a pipe could leave a bus active with no listeners.** When `unpipe`, `clear` or `destroy` removes
+  an edge, the bus that piped through it and every bus upstream of that now receive `willIdle` (if they had not
+  already) and `idle`.
+
 ## [3.3.0]
 
 ### Added

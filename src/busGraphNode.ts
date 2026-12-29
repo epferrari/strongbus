@@ -137,6 +137,14 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     if(!edge) {
       return;
     }
+    // the forwarded removals send `willIdle` only to a node that is down to its last listener
+    const willIdleSent = this.introspection.getListenerCountUpTo(2) === 1;
+    const ancestors = edge.incognito || !this.graph.upstreams.size
+      ? undefined
+      : [...this.lifecycleAncestors()].map(ancestor => ({
+        ancestor,
+        willIdleSent: ancestor.introspection.getListenerCountUpTo(2) === 1
+      }));
     if(!edge.incognito) {
       this.lifecycle.onDownstreamDetached(this.buildSnapshot(downstream));
     }
@@ -144,7 +152,34 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     downstream.onDisconnectedAsDownstreamNode(this);
     this.resolveWarnedPathsTo(downstream);
     this.invalidateListenerCachesUpstream();
+    // removals reported above ran with this edge attached, or not at all, so a node may not know it is empty
+    if(!edge.incognito) {
+      this.lifecycle.idleIfAbandoned({willIdleSent});
+      ancestors?.forEach(({ancestor, ...state}) => ancestor.lifecycle.idleIfAbandoned(state));
+    }
     this.logger.onDownstreamPipeRemoved(this.graph.downstreams.size);
+  }
+
+  /**
+   * Every node that receives this node's listener lifecycle, directly or transitively.
+   */
+  private lifecycleAncestors(): Set<BusGraphNode<TEventMap>> {
+    const found = new Set<BusGraphNode<TEventMap>>([this]);
+    // a Set also visits what is added while iterating it
+    for(const node of found) {
+      for(const upstream of node.graph.upstreams) {
+        if(upstream.forwardsLifecycleFrom(node)) {
+          found.add(upstream);
+        }
+      }
+    }
+    found.delete(this);
+    return found;
+  }
+
+  private forwardsLifecycleFrom(downstream: BusGraphNode<TEventMap>): boolean {
+    const edge = this.graph.downstreams.get(downstream);
+    return Boolean(edge) && !edge.incognito;
   }
 
   /**
@@ -288,8 +323,7 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     }
     // callbacks may pipe or unpipe; iterate a snapshot so edge changes wait for the next round
     for(const upstream of [...upstreams]) {
-      const edge = upstream.graph.downstreams.get(this);
-      if(!edge || edge.incognito) {
+      if(!upstream.forwardsLifecycleFrom(this)) {
         continue;
       }
       try {

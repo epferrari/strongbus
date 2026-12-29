@@ -73,6 +73,23 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     return this._active;
   }
 
+  /**
+   * Go idle if removing a pipe edge left no listeners.
+   */
+  public idleIfAbandoned({willIdleSent}: {willIdleSent: boolean}): void {
+    if(!this._active || this.host.hasListeners()) {
+      return;
+    }
+    if(!willIdleSent) {
+      this.emitLifecycleEvent(Lifecycle.willIdle, null);
+    }
+    // a willIdle handler may have subscribed again
+    if(this._active && !this.host.hasListeners()) {
+      this._active = false;
+      this.emitLifecycleEvent(Lifecycle.idle, null);
+    }
+  }
+
   public hook: MonitoringHook<TEventMap> = ((
     event,
     handler
