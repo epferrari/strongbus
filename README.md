@@ -425,7 +425,8 @@ willRemove → didRemove → willIdle → willRemove → didRemove → idle
 
 `willActivate` / `willIdle` fire only on the 0↔1 transitions. `active` follows the
 first `didAdd` that gives the bus demand; `willIdle` immediately precedes the
-`willRemove` for the last listener.
+`willRemove` for the last listener, except on a bus upstream of the one calling
+`unpipe()`, which receives `willIdle` before the first of those removals.
 
 **`pipe()` / `unpipe()` with pre-existing downstream listeners** — the upstream bus
 reconciles the downstream snapshot using the same transition rules. With the

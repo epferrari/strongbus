@@ -87,14 +87,9 @@ export class IntrospectionManager<TEventMap extends EventMap = EventMap> {
   }
 
   /**
-   * {@link getListenerCount} with the default options, but stops counting at `cap`. For callers
+   * {@link getListenerCountFor} with the default options, but stops counting at `cap`. For callers
    * that only need to tell none from one from several, without rebuilding the listener maps.
    */
-  public getListenerCountUpTo(cap: number): number {
-    return this.countUpTo(cap);
-  }
-
-  /** {@link getListenerCountFor} with the default options, but stops counting at `cap`. */
   public getListenerCountForUpTo(event: EventKeys<TEventMap>|WILDCARD, cap: number): number {
     return this.countUpTo(cap, event);
   }
@@ -112,10 +107,8 @@ export class IntrospectionManager<TEventMap extends EventMap = EventMap> {
     }
   }
 
-  private countUpTo(cap: number, event?: EventKeys<TEventMap>|WILDCARD): number {
-    const own = event === undefined
-      ? this.subscriptions.ownHandlerTotal(false) + this.subscriptions.stackedSurplusTotal()
-      : this.subscriptions.ownHandlerCountFor(event, false) + this.subscriptions.stackedSurplusFor(event);
+  private countUpTo(cap: number, event: EventKeys<TEventMap>|WILDCARD): number {
+    const own = this.subscriptions.ownHandlerCountFor(event, false) + this.subscriptions.stackedSurplusFor(event);
     if(own >= cap) {
       return cap;
     }

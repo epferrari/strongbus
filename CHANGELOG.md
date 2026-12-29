@@ -11,7 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Removing a pipe could leave a bus active with no listeners.** When `unpipe`, `clear` or `destroy` removes
   an edge, the bus that piped through it and every bus upstream of that now receive `willIdle` (if they had not
-  already) and `idle`.
+  already) and `idle`, if it is left with no listeners.
+- **`willIdle` and `idle` could fire while listeners remained.** When a listener was reachable through two
+  pipes, or the same function was subscribed on two downstream buses, removing one of them looked like removing
+  the last listener: the upstream bus received `willIdle`, and after `unpipe` could go `idle` while still
+  heard. Removing a listener that two routes led to also sent `willIdle` once per route. On `unpipe`, `idle` now
+  fires after the edge is gone.
 
 ## [3.3.0]
 

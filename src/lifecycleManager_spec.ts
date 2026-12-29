@@ -27,19 +27,15 @@ describe('LifecycleManager', () => {
     lifecycleOptions = {coalesceDownstreamLifecycleEvents: false, suppressDefaultUnhandledErrorLogging: true};
     host = jasmine.createSpyObj('host', [
       'hasListeners',
-      'getListenerCount',
-      'getListenerCountUpTo',
+      'getRegistrationCountUpTo',
       'getListenerCountForUpTo',
-      'getOwnListenerCount',
       'accountForDownstreamListeners',
       'accountForRemovedDownstreamListeners',
       'forwardListenerLifecycle'
     ]);
     host.hasListeners.and.returnValue(false);
-    host.getListenerCount.and.returnValue(0);
-    host.getListenerCountUpTo.and.returnValue(0);
+    host.getRegistrationCountUpTo.and.returnValue(0);
     host.getListenerCountForUpTo.and.returnValue(0);
-    host.getOwnListenerCount.and.returnValue(0);
 
     manager = new LifecycleManager<TestEventMap>({
       host,
@@ -163,8 +159,7 @@ describe('LifecycleManager', () => {
 
   it('brackets idle when the last own listener is removed', () => {
     host.getListenerCountForUpTo.and.returnValue(1);
-    host.getListenerCountUpTo.and.returnValue(1);
-    host.getListenerCount.and.returnValue(1);
+    host.getRegistrationCountUpTo.and.returnValue(1);
     host.hasListeners.and.returnValues(true, false);
     manager.ownListenerDidAdd('foo');
 
@@ -226,18 +221,14 @@ describe('LifecycleManager', () => {
     expect(host.accountForDownstreamListeners).toHaveBeenCalledWith('foo', 1);
   });
 
-  it('does not bracket idle when detach snapshot is not the last downstream demand', () => {
+  it('does not bracket idle when the detach leaves downstream demand', () => {
     host.hasListeners.and.returnValue(true);
     manager.ownListenerDidAdd('foo');
     order.length = 0;
 
-    host.getOwnListenerCount.and.returnValue(0);
-    host.getListenerCount.and.returnValue(2);
-    host.hasListeners.and.returnValues(true, true);
-
     manager.onDownstreamDetached([
       {event: 'foo', count: 1}
-    ]);
+    ], {willIdle: false});
 
     expect(order).toEqual([
       'willRemove:foo',
@@ -245,26 +236,22 @@ describe('LifecycleManager', () => {
     ]);
   });
 
-  it('brackets idle before the last listener remove when detach snapshot is the last downstream demand', () => {
+  it('sends willIdle before the last listener remove and leaves idle to the caller', () => {
     host.hasListeners.and.returnValue(true);
     manager.ownListenerDidAdd('foo');
     order.length = 0;
 
-    host.getOwnListenerCount.and.returnValue(0);
-    host.getListenerCount.and.returnValue(2);
-    host.hasListeners.and.returnValues(true, false);
-
     manager.onDownstreamDetached([
       {event: 'foo', count: 2}
-    ]);
+    ], {willIdle: true});
 
     expect(order).toEqual([
       'willRemove:foo',
       'didRemove:foo',
       'willIdle',
       'willRemove:foo',
-      'didRemove:foo',
-      'idle'
+      'didRemove:foo'
     ]);
+    expect(manager.active).toBeTrue();
   });
 });

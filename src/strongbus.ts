@@ -5,7 +5,7 @@ import {type CancelablePromise, cancelable, timeout} from 'jaasync';
 import {Scanner} from './scanner';
 import {normalizeScanParams, ScannerPools, type ScanParams} from './scannerPools';
 import {StrongbusLogger, StrongbusLogMessages} from './strongbusLogger';
-import {LifecycleManager, type LifecycleHost} from './lifecycleManager';
+import {LifecycleManager, type LifecycleHost, type WillIdleHandled} from './lifecycleManager';
 import {type Subscription, type EventMap, WILDCARD} from './types/events';
 import type {
   EventHandler,
@@ -171,16 +171,8 @@ export class Bus<TEventMap extends EventMap = EventMap> extends BusGraphNode<TEv
       return this.bus.hasListeners();
     }
 
-    public getListenerCount(): number {
-      return this.bus.getListenerCount();
-    }
-
-    public getListenerCountUpTo(cap: number): number {
-      return this.bus.introspection.getListenerCountUpTo(cap);
-    }
-
-    public getOwnListenerCount(): number {
-      return this.bus.getListenerCount({scope: ListenerScope.OWN});
+    public getRegistrationCountUpTo(cap: number): number {
+      return this.bus.countRegistrationsUpTo(cap);
     }
 
     public getListenerCountForUpTo(event: EventKeys<T>|WILDCARD, cap: number): number {
@@ -199,9 +191,10 @@ export class Bus<TEventMap extends EventMap = EventMap> extends BusGraphNode<TEv
 
     public forwardListenerLifecycle(
       event: ForwardedLifecycle,
-      subject: EventKeys<T>|WILDCARD
+      subject: EventKeys<T>|WILDCARD,
+      willIdleHandled?: WillIdleHandled
     ): void {
-      this.bus.forwardListenerLifecycle(event, subject);
+      this.bus.forwardListenerLifecycle(event, subject, willIdleHandled);
     }
 
     public invalidateOwnListenerCache(): void {
