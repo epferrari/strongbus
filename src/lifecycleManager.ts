@@ -74,7 +74,7 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
   }
 
   /**
-   * Go idle if a removed edge further downstream took the last listeners with it.
+   * Go idle if removing a pipe edge left no listeners.
    */
   public idleIfAbandoned({willIdleSent}: {willIdleSent: boolean}): void {
     if(!this._active || this.host.hasListeners()) {

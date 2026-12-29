@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`unpipe` could leave a bus active with no listeners.** A bus two or more pipes upstream of the removed
-  edge now receives `willIdle` (if it had not already) and `idle`.
+- **Removing a pipe could leave a bus active with no listeners.** When `unpipe`, `clear` or `destroy` removes
+  an edge, the bus that piped through it and every bus upstream of that now receive `willIdle` (if they had not
+  already) and `idle`.
 
 ## [3.3.0]
 

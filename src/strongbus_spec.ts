@@ -2362,6 +2362,32 @@ describe('Strongbus.Bus', () => {
             });
           });
 
+          describe('and given the middle bus has been destroyed', () => {
+            beforeEach(() => middle.destroy());
+
+            it('idles the source once', () => {
+              expect(lifecycle).toEqual(['willIdle', 'idle']);
+              expect(source.active).toBeFalse();
+            });
+          });
+
+          describe('and given a further bus pipes into the source', () => {
+            let origin: Strongbus.Bus<TestEventMap>;
+
+            beforeEach(() => {
+              origin = new Strongbus.Bus<TestEventMap>();
+              origin.pipe(source);
+            });
+
+            describe('and given the middle bus has unpiped', () => {
+              beforeEach(() => middle.unpipe(sink));
+
+              it('idles the further bus', () => {
+                expect(origin.active).toBeFalse();
+              });
+            });
+          });
+
           describe('and given the middle bus has removed its downstream pipes', () => {
             beforeEach(() => middle.clear({scope: Strongbus.ListenerScope.DOWNSTREAM}));
 
@@ -2389,6 +2415,22 @@ describe('Strongbus.Bus', () => {
           sink.on('foo', () => undefined);
 
           expect(lifecycle).toEqual(['willIdle', 'idle', 'active']);
+        });
+      });
+
+      describe('and given the middle bus unpipes once the last listener has been removed', () => {
+        beforeEach(() => {
+          sink.hook('didRemoveListener', () => middle.unpipe(sink));
+          const subscription = sink.on('foo', () => undefined);
+          subscription();
+        });
+
+        it('idles the middle bus', () => {
+          expect(middle.active).toBeFalse();
+        });
+
+        it('idles the source', () => {
+          expect(source.active).toBeFalse();
         });
       });
 

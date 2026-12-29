@@ -138,10 +138,13 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
       return;
     }
     // the forwarded removals send `willIdle` only to a node that is down to its last listener
-    const ancestors = edge.incognito ? [] : [...this.lifecycleAncestors()].map(ancestor => ({
-      ancestor,
-      willIdleSent: ancestor.introspection.getListenerCountUpTo(2) === 1
-    }));
+    const willIdleSent = this.introspection.getListenerCountUpTo(2) === 1;
+    const ancestors = edge.incognito || !this.graph.upstreams.size
+      ? undefined
+      : [...this.lifecycleAncestors()].map(ancestor => ({
+        ancestor,
+        willIdleSent: ancestor.introspection.getListenerCountUpTo(2) === 1
+      }));
     if(!edge.incognito) {
       this.lifecycle.onDownstreamDetached(this.buildSnapshot(downstream));
     }
@@ -149,9 +152,10 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     downstream.onDisconnectedAsDownstreamNode(this);
     this.resolveWarnedPathsTo(downstream);
     this.invalidateListenerCachesUpstream();
-    // the removals forwarded above still saw this edge, so no ancestor could find itself empty
-    for(const {ancestor, willIdleSent} of ancestors) {
-      ancestor.lifecycle.idleIfAbandoned({willIdleSent});
+    // removals reported above ran with this edge attached, or not at all, so a node may not know it is empty
+    if(!edge.incognito) {
+      this.lifecycle.idleIfAbandoned({willIdleSent});
+      ancestors?.forEach(({ancestor, ...state}) => ancestor.lifecycle.idleIfAbandoned(state));
     }
     this.logger.onDownstreamPipeRemoved(this.graph.downstreams.size);
   }
