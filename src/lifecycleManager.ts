@@ -20,6 +20,19 @@ export type DownstreamSnapshotEntry<TEventMap extends EventMap> = {
 /** @internal */
 export type DownstreamSnapshot<TEventMap extends EventMap> = DownstreamSnapshotEntry<TEventMap>[];
 
+/**
+ * Buses that a removal must not send `willIdle` to. Shared by every bus the removal is forwarded to,
+ * since pipes can lead it to one of them more than once.
+ * @internal
+ */
+export type WillIdleHandled = {
+  has(bus: object): boolean;
+  add(bus: object): void;
+};
+
+/** For the removals a pipe detach reports: the detaching bus decides every `willIdle`. */
+const ALL_HANDLED: WillIdleHandled = {has: () => true, add: () => undefined};
+
 type LifecycleOptions = Pick<
   MaterializedBusOptions,
   'coalesceDownstreamLifecycleEvents' | 'suppressDefaultUnhandledErrorLogging'
@@ -41,7 +54,7 @@ export interface LifecycleHost<TEventMap extends EventMap> {
   forwardListenerLifecycle(
     event: ForwardedLifecycle,
     subject: EventKeys<TEventMap>|WILDCARD,
-    fromDetach: boolean
+    willIdleHandled?: WillIdleHandled
   ): void;
 }
 
@@ -129,17 +142,19 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     this.emitLifecycleEvent(Lifecycle.willIdle, null);
   }
 
-  /**
-   * @param fromDetach - a pipe edge is being removed, and whoever is removing it sends `willIdle`
-   */
-  public ownListenerWillRemove(event: EventKeys<TEventMap>|WILDCARD, fromDetach: boolean = false): void {
+  public ownListenerWillRemove(
+    event: EventKeys<TEventMap>|WILDCARD,
+    willIdleHandled: WillIdleHandled = new Set()
+  ): void {
     // only none, one or several matters here, so counting stops at two
     const eventHandlerCount = this.host.getListenerCountForUpTo(event, 2);
     if(eventHandlerCount) {
-      if(!fromDetach && this._active && eventHandlerCount === 1 && this.host.getRegistrationCountUpTo(2) === 1) {
+      if(this._active && eventHandlerCount === 1 && !willIdleHandled.has(this)
+          && this.host.getRegistrationCountUpTo(2) === 1) {
+        willIdleHandled.add(this);
         this.emitWillIdle();
       }
-      this.emitLifecycleEvent(Lifecycle.willRemoveListener, event, fromDetach);
+      this.emitLifecycleEvent(Lifecycle.willRemoveListener, event, willIdleHandled);
     }
   }
 
@@ -164,8 +179,8 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     }
   }
 
-  public onDownstreamWillRemove(event: EventKeys<TEventMap>|WILDCARD, fromDetach: boolean): void {
-    this.ownListenerWillRemove(event, fromDetach);
+  public onDownstreamWillRemove(event: EventKeys<TEventMap>|WILDCARD, willIdleHandled?: WillIdleHandled): void {
+    this.ownListenerWillRemove(event, willIdleHandled);
   }
 
   public onDownstreamDidRemove(event: EventKeys<TEventMap>|WILDCARD): void {
@@ -223,10 +238,10 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
       const listenersPerRemove = this.coalesceDownstreamLifecycleEvents ? count : 1;
 
       for(let i = 0; i < removeEmissions; i++) {
-        if(willIdle && remaining === listenersPerRemove) {
+        if(willIdle && this._active && remaining === listenersPerRemove) {
           this.emitWillIdle();
         }
-        this.emitLifecycleEvent(Lifecycle.willRemoveListener, event, true);
+        this.emitLifecycleEvent(Lifecycle.willRemoveListener, event, ALL_HANDLED);
         this.host.accountForRemovedDownstreamListeners(event, listenersPerRemove);
         this.emitLifecycleEvent(Lifecycle.didRemoveListener, event);
         remaining -= listenersPerRemove;
@@ -254,7 +269,7 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
   private emitLifecycleEvent<L extends Lifecycle>(
     event: L,
     payload: Lifecycle.EventMap<TEventMap>[L],
-    fromDetach: boolean = false
+    willIdleHandled?: WillIdleHandled
   ): void {
     const entry = this.handlers.get(event);
     if(typeof entry === 'function') {
@@ -265,7 +280,7 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
       }
     }
     if(isForwardedLifecycle(event)) {
-      this.host.forwardListenerLifecycle(event, payload as EventKeys<TEventMap>|WILDCARD, fromDetach);
+      this.host.forwardListenerLifecycle(event, payload as EventKeys<TEventMap>|WILDCARD, willIdleHandled);
     }
   }
 

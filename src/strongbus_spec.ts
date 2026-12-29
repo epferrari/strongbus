@@ -2468,8 +2468,7 @@ describe('Strongbus.Bus', () => {
           other.unpipe(sink);
 
           expect(source.active).toBeFalse();
-          expect(lifecycle).toContain('idle');
-          expect(lifecycle).toContain('willIdle');
+          expect(lifecycle).toEqual(['willIdle', 'idle']);
         });
       });
     });
@@ -2539,9 +2538,8 @@ describe('Strongbus.Bus', () => {
         describe('and given the listener has been removed', () => {
           beforeEach(() => sink.off('foo', handler));
 
-          it('tells the source it will idle before idling it', () => {
-            expect(lifecycle[0]).toBe('willIdle');
-            expect(lifecycle[lifecycle.length - 1]).toBe('idle');
+          it('tells the source once that it will idle, then idles it', () => {
+            expect(lifecycle).toEqual(['willIdle', 'idle']);
           });
         });
       });
@@ -2580,6 +2578,72 @@ describe('Strongbus.Bus', () => {
           it('idles the source once', () => {
             expect(lifecycle).toEqual(['willIdle', 'idle']);
           });
+        });
+      });
+    });
+
+    describe('given lifecycle hooks that unsubscribe while listeners are being removed', () => {
+      let source: Strongbus.Bus<TestEventMap>;
+      let middle: Strongbus.Bus<TestEventMap>;
+      let sink: Strongbus.Bus<TestEventMap>;
+      let lifecycle: string[];
+      const handler = (): void => undefined;
+      const ownHandler = (): void => undefined;
+
+      const record = (target: Strongbus.Bus<TestEventMap>): void => {
+        target.hook('willIdle', () => lifecycle.push('willIdle'));
+        target.hook('idle', () => lifecycle.push('idle'));
+      };
+
+      beforeEach(() => {
+        source = new Strongbus.Bus<TestEventMap>();
+        middle = new Strongbus.Bus<TestEventMap>();
+        sink = new Strongbus.Bus<TestEventMap>();
+        source.pipe(middle);
+        lifecycle = [];
+      });
+
+      describe('and given an upstream willIdle hook removes the listener being unpiped', () => {
+        beforeEach(() => {
+          const other = new Strongbus.Bus<TestEventMap>();
+          other.pipe(middle).pipe(sink);
+          sink.on('foo', handler);
+          source.hook('willIdle', () => sink.off('foo', handler));
+          record(other);
+          middle.unpipe(sink);
+        });
+
+        it('sends the other upstream bus nothing after it has idled', () => {
+          expect(lifecycle).toEqual(['willIdle', 'idle']);
+        });
+      });
+
+      describe("and given a hook removes the source's own listener during an unpipe", () => {
+        beforeEach(() => {
+          middle.pipe(sink);
+          sink.on('foo', handler);
+          source.on('bar', ownHandler);
+          middle.hook('willRemoveListener', () => source.off('bar', ownHandler));
+          record(source);
+          middle.unpipe(sink);
+        });
+
+        it('tells the source once that it will idle, then idles it', () => {
+          expect(lifecycle).toEqual(['willIdle', 'idle']);
+        });
+      });
+
+      describe("and given a hook removes the source's own listener during an unsubscribe", () => {
+        beforeEach(() => {
+          source.on('bar', ownHandler);
+          middle.on('foo', handler);
+          middle.hook('willRemoveListener', () => source.off('bar', ownHandler));
+          record(source);
+          middle.off('foo', handler);
+        });
+
+        it('tells the source it will idle before idling it', () => {
+          expect(lifecycle).toEqual(['willIdle', 'idle']);
         });
       });
     });

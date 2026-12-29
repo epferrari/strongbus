@@ -5,7 +5,7 @@ import {type CancelablePromise, cancelable, timeout} from 'jaasync';
 import {Scanner} from './scanner';
 import {normalizeScanParams, ScannerPools, type ScanParams} from './scannerPools';
 import {StrongbusLogger, StrongbusLogMessages} from './strongbusLogger';
-import {LifecycleManager, type LifecycleHost} from './lifecycleManager';
+import {LifecycleManager, type LifecycleHost, type WillIdleHandled} from './lifecycleManager';
 import {type Subscription, type EventMap, WILDCARD} from './types/events';
 import type {
   EventHandler,
@@ -192,9 +192,9 @@ export class Bus<TEventMap extends EventMap = EventMap> extends BusGraphNode<TEv
     public forwardListenerLifecycle(
       event: ForwardedLifecycle,
       subject: EventKeys<T>|WILDCARD,
-      fromDetach: boolean
+      willIdleHandled?: WillIdleHandled
     ): void {
-      this.bus.forwardListenerLifecycle(event, subject, fromDetach);
+      this.bus.forwardListenerLifecycle(event, subject, willIdleHandled);
     }
 
     public invalidateOwnListenerCache(): void {

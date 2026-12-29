@@ -2,7 +2,8 @@ import type {EventDispatcher} from './eventDispatcher';
 import type {IntrospectionManager} from './introspectionManager';
 import {
   type DownstreamSnapshot,
-  type LifecycleManager
+  type LifecycleManager,
+  type WillIdleHandled
 } from './lifecycleManager';
 import {type StrongbusLogger} from './strongbusLogger';
 import type {EventMap, WILDCARD} from './types/events';
@@ -146,7 +147,8 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     // when there are removals to report, this node sends its `willIdle` just ahead of the last one
     const idlesDuringDetach = snapshot.length > 0 && emptying.includes(this);
     for(const peer of emptying) {
-      if(peer !== this || !idlesDuringDetach) {
+      // an earlier `willIdle` hook may have idled this one already
+      if(peer.lifecycle.active && (peer !== this || !idlesDuringDetach)) {
         peer.lifecycle.emitWillIdle();
       }
     }
@@ -350,7 +352,7 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
   protected forwardListenerLifecycle(
     event: ForwardedLifecycle,
     subject: EventKeys<TEventMap>|WILDCARD,
-    fromDetach: boolean = false
+    willIdleHandled?: WillIdleHandled
   ): void {
     const {upstreams} = this.graph;
     if(!upstreams.size) {
@@ -371,7 +373,7 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
             lifecycle.onDownstreamDidAdd(subject);
             break;
           case Lifecycle.willRemoveListener:
-            lifecycle.onDownstreamWillRemove(subject, fromDetach);
+            lifecycle.onDownstreamWillRemove(subject, willIdleHandled);
             break;
           case Lifecycle.didRemoveListener:
             lifecycle.onDownstreamDidRemove(subject);
