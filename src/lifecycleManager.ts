@@ -32,15 +32,17 @@ type LifecycleOptions = Pick<
  */
 export interface LifecycleHost<TEventMap extends EventMap> {
   hasListeners(): boolean;
-  getListenerCount(): number;
-  /** Like `getListenerCount`, but may stop counting at `cap`. */
-  getListenerCountUpTo(cap: number): number;
-  getOwnListenerCount(): number;
+  /** Subscriptions this bus is heard through, its own and downstream, stopping at `cap`. */
+  getRegistrationCountUpTo(cap: number): number;
   /** The listener count for one event, which may stop counting at `cap`. */
   getListenerCountForUpTo(event: EventKeys<TEventMap>|WILDCARD, cap: number): number;
   accountForDownstreamListeners(event: EventKeys<TEventMap>|WILDCARD, count: number): void;
   accountForRemovedDownstreamListeners(event: EventKeys<TEventMap>|WILDCARD, count: number): void;
-  forwardListenerLifecycle(event: ForwardedLifecycle, subject: EventKeys<TEventMap>|WILDCARD): void;
+  forwardListenerLifecycle(
+    event: ForwardedLifecycle,
+    subject: EventKeys<TEventMap>|WILDCARD,
+    fromDetach: boolean
+  ): void;
 }
 
 /**
@@ -81,7 +83,7 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
       return;
     }
     if(!willIdleSent) {
-      this.emitLifecycleEvent(Lifecycle.willIdle, null);
+      this.emitWillIdle();
     }
     // a willIdle handler may have subscribed again
     if(this._active && !this.host.hasListeners()) {
@@ -123,14 +125,21 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     }
   }
 
-  public ownListenerWillRemove(event: EventKeys<TEventMap>|WILDCARD): void {
+  public emitWillIdle(): void {
+    this.emitLifecycleEvent(Lifecycle.willIdle, null);
+  }
+
+  /**
+   * @param fromDetach - a pipe edge is being removed, and whoever is removing it sends `willIdle`
+   */
+  public ownListenerWillRemove(event: EventKeys<TEventMap>|WILDCARD, fromDetach: boolean = false): void {
     // only none, one or several matters here, so counting stops at two
     const eventHandlerCount = this.host.getListenerCountForUpTo(event, 2);
     if(eventHandlerCount) {
-      if(this._active && this.host.getListenerCountUpTo(2) === 1 && eventHandlerCount === 1) {
-        this.emitLifecycleEvent(Lifecycle.willIdle, null);
+      if(!fromDetach && this._active && eventHandlerCount === 1 && this.host.getRegistrationCountUpTo(2) === 1) {
+        this.emitWillIdle();
       }
-      this.emitLifecycleEvent(Lifecycle.willRemoveListener, event);
+      this.emitLifecycleEvent(Lifecycle.willRemoveListener, event, fromDetach);
     }
   }
 
@@ -155,8 +164,8 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     }
   }
 
-  public onDownstreamWillRemove(event: EventKeys<TEventMap>|WILDCARD): void {
-    this.ownListenerWillRemove(event);
+  public onDownstreamWillRemove(event: EventKeys<TEventMap>|WILDCARD, fromDetach: boolean): void {
+    this.ownListenerWillRemove(event, fromDetach);
   }
 
   public onDownstreamDidRemove(event: EventKeys<TEventMap>|WILDCARD): void {
@@ -199,40 +208,28 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     }
   }
 
-  public onDownstreamDetached(snapshot: DownstreamSnapshot<TEventMap>): void {
-    const ownTotal = this.host.getOwnListenerCount();
-    let removalCount = 0;
-
+  /**
+   * Reports the removals. The caller, which knows the edge, decides whether the bus goes idle.
+   * @param willIdle - send `willIdle` ahead of the last removal
+   */
+  public onDownstreamDetached(snapshot: DownstreamSnapshot<TEventMap>, {willIdle}: {willIdle: boolean}): void {
+    let remaining = 0;
     for(const {count} of snapshot) {
-      removalCount += count;
+      remaining += count;
     }
-
-    if(!removalCount) {
-      return;
-    }
-
-    const idlePending = this._active
-      && ownTotal === 0
-      && this.host.getListenerCount() === removalCount;
-
-    let remaining = removalCount;
 
     for(const {event, count} of snapshot) {
       const removeEmissions = this.coalesceDownstreamLifecycleEvents ? 1 : count;
       const listenersPerRemove = this.coalesceDownstreamLifecycleEvents ? count : 1;
 
       for(let i = 0; i < removeEmissions; i++) {
-        if(idlePending && remaining === listenersPerRemove) {
-          this.emitLifecycleEvent(Lifecycle.willIdle, null);
+        if(willIdle && remaining === listenersPerRemove) {
+          this.emitWillIdle();
         }
-        this.emitLifecycleEvent(Lifecycle.willRemoveListener, event);
+        this.emitLifecycleEvent(Lifecycle.willRemoveListener, event, true);
         this.host.accountForRemovedDownstreamListeners(event, listenersPerRemove);
         this.emitLifecycleEvent(Lifecycle.didRemoveListener, event);
         remaining -= listenersPerRemove;
-        if(idlePending && remaining === 0) {
-          this._active = false;
-          this.emitLifecycleEvent(Lifecycle.idle, null);
-        }
       }
     }
   }
@@ -254,7 +251,11 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
     this.handlers = EMPTY_MAP;
   }
 
-  private emitLifecycleEvent<L extends Lifecycle>(event: L, payload: Lifecycle.EventMap<TEventMap>[L]): void {
+  private emitLifecycleEvent<L extends Lifecycle>(
+    event: L,
+    payload: Lifecycle.EventMap<TEventMap>[L],
+    fromDetach: boolean = false
+  ): void {
     const entry = this.handlers.get(event);
     if(typeof entry === 'function') {
       this.invokeLifecycleHandler(entry, event, payload);
@@ -264,7 +265,7 @@ export class LifecycleManager<TEventMap extends EventMap = EventMap> {
       }
     }
     if(isForwardedLifecycle(event)) {
-      this.host.forwardListenerLifecycle(event, payload as EventKeys<TEventMap>|WILDCARD);
+      this.host.forwardListenerLifecycle(event, payload as EventKeys<TEventMap>|WILDCARD, fromDetach);
     }
   }
 

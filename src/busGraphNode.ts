@@ -8,6 +8,7 @@ import {type StrongbusLogger} from './strongbusLogger';
 import type {EventMap, WILDCARD} from './types/events';
 import type {GenericHandler, PipedMessage, PipePredicate} from './types/eventHandlers';
 import {Lifecycle} from './types/lifecycle';
+import {ListenerScope} from './types/listenerScope';
 import type {MaterializedBusOptions} from './types/materializedBusOptions';
 import type {MonitoringHook} from './types/surfaces/monitoringSurface';
 import type {SubscribeOptions} from './types/surfaces/subscriptionSurface';
@@ -137,33 +138,66 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
     if(!edge) {
       return;
     }
-    // the forwarded removals send `willIdle` only to a node that is down to its last listener
-    const willIdleSent = this.introspection.getListenerCountUpTo(2) === 1;
-    const ancestors = edge.incognito || !this.graph.upstreams.size
-      ? undefined
-      : [...this.lifecycleAncestors()].map(ancestor => ({
-        ancestor,
-        willIdleSent: ancestor.introspection.getListenerCountUpTo(2) === 1
-      }));
-    if(!edge.incognito) {
-      this.lifecycle.onDownstreamDetached(this.buildSnapshot(downstream));
+    const affected: BusGraphNode<TEventMap>[] = edge.incognito ? [] : [this, ...this.lifecycleAncestors()];
+    // decided before anything is removed, so `willIdle` still precedes the removals
+    const emptying = affected.filter(peer => peer.lifecycle.active
+      && !peer.countRegistrationsUpTo(1, {from: this, to: downstream}));
+    const snapshot = edge.incognito ? [] : this.buildSnapshot(downstream);
+    // when there are removals to report, this node sends its `willIdle` just ahead of the last one
+    const idlesDuringDetach = snapshot.length > 0 && emptying.includes(this);
+    for(const peer of emptying) {
+      if(peer !== this || !idlesDuringDetach) {
+        peer.lifecycle.emitWillIdle();
+      }
     }
+    this.lifecycle.onDownstreamDetached(snapshot, {willIdle: idlesDuringDetach});
     this.graph.downstreams.delete(downstream);
     downstream.onDisconnectedAsDownstreamNode(this);
     this.resolveWarnedPathsTo(downstream);
     this.invalidateListenerCachesUpstream();
-    // removals reported above ran with this edge attached, or not at all, so a node may not know it is empty
-    if(!edge.incognito) {
-      this.lifecycle.idleIfAbandoned({willIdleSent});
-      ancestors?.forEach(({ancestor, ...state}) => ancestor.lifecycle.idleIfAbandoned(state));
+    // rechecks every affected node, since a hook may have removed listeners during the removals
+    for(const peer of affected) {
+      peer.lifecycle.idleIfAbandoned({willIdleSent: emptying.includes(peer)});
     }
     this.logger.onDownstreamPipeRemoved(this.graph.downstreams.size);
+  }
+
+  /**
+   * Registrations this node is heard through, its own and its downstreams'. Each counts once however
+   * many routes lead to it, and the same function subscribed on two nodes counts twice. Stops at `cap`.
+   * @param without - an edge to treat as already removed
+   */
+  protected countRegistrationsUpTo(
+    cap: number,
+    without?: {from: BusGraphNode<TEventMap>; to: BusGraphNode<TEventMap>}
+  ): number {
+    let count = this.introspection.getListenerCount({scope: ListenerScope.OWN});
+    if(count >= cap) {
+      return cap;
+    }
+    const reached = new Set<BusGraphNode<TEventMap>>([this]);
+    for(const node of reached) {
+      for(const [downstream, edge] of node.graph.downstreams) {
+        if(edge.incognito || reached.has(downstream) || (node === without?.from && downstream === without.to)) {
+          continue;
+        }
+        reached.add(downstream);
+        count += downstream.introspection.getListenerCount({scope: ListenerScope.OWN});
+        if(count >= cap) {
+          return cap;
+        }
+      }
+    }
+    return count;
   }
 
   /**
    * Every node that receives this node's listener lifecycle, directly or transitively.
    */
   private lifecycleAncestors(): Set<BusGraphNode<TEventMap>> {
+    if(!this.graph.upstreams.size) {
+      return EMPTY_SET as Set<BusGraphNode<TEventMap>>;
+    }
     const found = new Set<BusGraphNode<TEventMap>>([this]);
     // a Set also visits what is added while iterating it
     for(const node of found) {
@@ -315,7 +349,8 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
    */
   protected forwardListenerLifecycle(
     event: ForwardedLifecycle,
-    subject: EventKeys<TEventMap>|WILDCARD
+    subject: EventKeys<TEventMap>|WILDCARD,
+    fromDetach: boolean = false
   ): void {
     const {upstreams} = this.graph;
     if(!upstreams.size) {
@@ -336,7 +371,7 @@ export abstract class BusGraphNode<TEventMap extends EventMap = EventMap> {
             lifecycle.onDownstreamDidAdd(subject);
             break;
           case Lifecycle.willRemoveListener:
-            lifecycle.onDownstreamWillRemove(subject);
+            lifecycle.onDownstreamWillRemove(subject, fromDetach);
             break;
           case Lifecycle.didRemoveListener:
             lifecycle.onDownstreamDidRemove(subject);

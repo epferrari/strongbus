@@ -2474,6 +2474,116 @@ describe('Strongbus.Bus', () => {
       });
     });
 
+    describe('given a listener reachable through more than one pipe', () => {
+      let source: Strongbus.Bus<TestEventMap>;
+      let left: Strongbus.Bus<TestEventMap>;
+      let right: Strongbus.Bus<TestEventMap>;
+      let lifecycle: string[];
+      const handler = (): void => undefined;
+
+      beforeEach(() => {
+        source = new Strongbus.Bus<TestEventMap>();
+        left = new Strongbus.Bus<TestEventMap>();
+        right = new Strongbus.Bus<TestEventMap>();
+        source.pipe(left);
+        lifecycle = [];
+        source.hook('willIdle', () => lifecycle.push('willIdle'));
+        source.hook('idle', () => lifecycle.push('idle'));
+      });
+
+      describe('and given a direct pipe and a pipe through another bus', () => {
+        beforeEach(() => {
+          source.pipe(right);
+          left.pipe(right);
+          right.on('foo', handler);
+          source.unpipe(right);
+        });
+
+        it('keeps the source active', () => {
+          expect(lifecycle).toEqual([]);
+          expect(source.active).toBeTrue();
+        });
+      });
+
+      describe('and given two routes to the same bus', () => {
+        let sink: Strongbus.Bus<TestEventMap>;
+
+        beforeEach(() => {
+          sink = new Strongbus.Bus<TestEventMap>();
+          source.pipe(right);
+          left.pipe(sink);
+          right.pipe(sink);
+          sink.on('foo', handler);
+        });
+
+        describe('and given one route has been unpiped', () => {
+          beforeEach(() => left.unpipe(sink));
+
+          it('keeps the source active', () => {
+            expect(lifecycle).toEqual([]);
+            expect(source.active).toBeTrue();
+          });
+        });
+
+        describe('and given both routes have been unpiped', () => {
+          beforeEach(() => {
+            left.unpipe(sink);
+            right.unpipe(sink);
+          });
+
+          it('idles the source once', () => {
+            expect(lifecycle).toEqual(['willIdle', 'idle']);
+          });
+        });
+
+        describe('and given the listener has been removed', () => {
+          beforeEach(() => sink.off('foo', handler));
+
+          it('tells the source it will idle before idling it', () => {
+            expect(lifecycle[0]).toBe('willIdle');
+            expect(lifecycle[lifecycle.length - 1]).toBe('idle');
+          });
+        });
+      });
+
+      describe('and given the same function on two downstream buses', () => {
+        beforeEach(() => {
+          source.pipe(right);
+          left.on('foo', handler);
+          right.on('foo', handler);
+        });
+
+        describe('and given one of them has unsubscribed', () => {
+          beforeEach(() => left.off('foo', handler));
+
+          it('keeps the source active', () => {
+            expect(lifecycle).toEqual([]);
+            expect(source.active).toBeTrue();
+          });
+        });
+
+        describe('and given one of them has been unpiped', () => {
+          beforeEach(() => source.unpipe(left));
+
+          it('keeps the source active', () => {
+            expect(lifecycle).toEqual([]);
+            expect(source.active).toBeTrue();
+          });
+        });
+
+        describe('and given both have unsubscribed', () => {
+          beforeEach(() => {
+            left.off('foo', handler);
+            right.off('foo', handler);
+          });
+
+          it('idles the source once', () => {
+            expect(lifecycle).toEqual(['willIdle', 'idle']);
+          });
+        });
+      });
+    });
+
     describe('#unpipe', () => {
       describe('unpiping another bus', () => {
         beforeEach(() => {
